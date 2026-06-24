@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>리니지 주간 이벤트 타이머</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Malgun Gothic', '맑은 고딕', sans-serif; background: #0f0f13; color: #e8e6f0; min-height: 100vh; }
+#app { max-width: 1000px; margin: 0 auto; padding: 16px; }
+
+#header { display: flex; align-items: stretch; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+#clock-box { display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 14px 20px; background: #1a1a24; border: 1px solid #2a2a3a; border-radius: 12px; min-width: 200px; }
+#clock { font-size: 48px; font-weight: 600; color: #fff; letter-spacing: 3px; font-variant-numeric: tabular-nums; line-height: 1; }
+#clock-label { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 1px; }
+
+#next-panel { flex: 1; min-width: 220px; background: #1a1a24; border: 1px solid #2a2a3a; border-radius: 12px; padding: 12px 16px; }
+#next-title  { font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px; }
+#next-content { font-size: 13px; color: #e0ddf0; line-height: 1.8; }
+#next-content .ev-time { color: #fbbf24; font-weight: 600; margin-right: 6px; font-variant-numeric: tabular-nums; }
+#next-content .ev-name { color: #86efac; }
+#next-content .ev-diff { color: #888; font-size: 11px; margin-left: 4px; }
+
+/* 테이블 */
+#tbl-wrap { overflow-x: auto; border-radius: 12px; border: 1px solid #2a2a3a; -webkit-overflow-scrolling: touch; cursor: grab; user-select: none; }
+#tbl-wrap.dragging { cursor: grabbing; }
+#tbl-wrap::-webkit-scrollbar { height: 10px; }
+#tbl-wrap::-webkit-scrollbar-track { background: #1a1a24; }
+#tbl-wrap::-webkit-scrollbar-thumb { background: #4a4a6a; border-radius: 5px; }
+
+table { border-collapse: collapse; width: 100%; font-size: 12px; }
+
+thead th {
+  background: #1a1a24; border-bottom: 1px solid #2a2a3a;
+  padding: 8px 12px; text-align: center; font-weight: 600;
+  white-space: nowrap; color: #aaa; position: sticky; top: 0; z-index: 2;
+}
+thead th.col-time { text-align: center; min-width: 58px; position: sticky; left: 0; z-index: 3; background: #1a1a24; }
+thead th.col-day  { min-width: 90px; }
+thead th.day-now  { color: #fbbf24 !important; background: #2a2200 !important; border-bottom: 3px solid #fbbf24 !important; }
+
+/* 시간 셀 - rowspan으로 중앙정렬 */
+td.col-time {
+  position: sticky; left: 0; z-index: 1;
+  background: #0f0f13;
+  text-align: center; vertical-align: middle;
+  font-variant-numeric: tabular-nums; font-weight: 700;
+  color: #aaa; font-size: 13px; white-space: nowrap;
+  border-right: 1px solid #2a2a3a;
+  padding: 0 10px;
+}
+
+/* 이벤트 셀 */
+td.col-day { vertical-align: middle; border-bottom: 1px solid #1a1a26; padding: 5px 8px; }
+td.col-day.today { background: #0e1a0e !important; }
+
+/* KR / CN 행 구분 */
+tr.row-kr td.col-day { border-bottom: none; padding-bottom: 1px; }
+tr.row-cn td.col-day { padding-top: 1px; border-bottom: none; }
+tr.row-kr td.col-day .cell-kr { font-size: 12px; color: #e0ddf0; white-space: pre-line; line-height: 1.5; }
+tr.row-cn td.col-day .cell-cn { font-size: 10px; color: #5a6070; white-space: pre-line; line-height: 1.4; cursor: pointer; }
+tr.row-cn td.col-day .cell-cn:hover { color: #93c5fd; }
+
+/* 시간 그룹 구분선 */
+tr.row-kr.group-start td { border-top: 2px solid #2e2e42; }
+
+/* 교대 배경색 */
+tr.group-even td.col-day  { background: #0f0f13; }
+tr.group-odd  td.col-day  { background: #22223a; }
+tr.group-even td.col-time { background: #0f0f13; }
+tr.group-odd  td.col-time { background: #22223a; }
+
+/* 오늘 열 */
+td.col-day.today { background: #0b2814 !important; }
+tr.group-odd td.col-day.today { background: #0f3018 !important; }
+
+/* 하이라이트 - 활성 시간 그룹 */
+tr.hl-group td.col-day { background: #2e3005 !important; }
+tr.hl-group td.col-day.today { background: #1e4a26 !important; }
+tr.hl-group td.col-day.today .cell-kr { color: #86efac; }
+tr.hl-group td.col-time { background: #302800 !important; color: #fbbf24; }
+
+/* 빈 셀 통합 */
+td.empty-merged { text-align: center; vertical-align: middle; }
+
+/* 복사 안내 */
+#copy-hint {
+  font-size: 13px; color: #8890a8;
+  margin: 12px 0 10px; padding: 8px 14px;
+  background: #1a1a2e; border: 1px solid #2a2a42;
+  border-radius: 8px; display: inline-block;
+}
+#copy-toast {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+  background: #2a2a3a; color: #86efac; font-size: 12px;
+  padding: 7px 16px; border-radius: 20px; border: 1px solid #166534;
+  opacity: 0; pointer-events: none; transition: opacity 0.2s; z-index: 9999;
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <div id="clock-box">
+      <div id="clock">00:00:00</div>
+      <div id="clock-label">KST 현재 시간</div>
+    </div>
+    <div id="next-panel">
+      <div id="next-title">⏰ 다음 이벤트</div>
+      <div id="next-content">불러오는 중...</div>
+    </div>
+  </div>
+  <div id="copy-hint">💡 중국어를 클릭하면 클립보드에 복사됩니다.</div>
+  <div id="tbl-wrap"><table id="main-table"></table></div>
+</div>
+<div id="copy-toast"></div>
+
+<script>
+const DAY_NAMES = ['월','화','수','목','금','토','일'];
+
+// cols: 7개 요일, 각 요일당 [kr, cn] 쌍 (col 1~13, 홀=kr 짝=cn)
+// CSV 열 순서: 시간(0), 월kr(1),월cn(2), 화kr(3),화cn(4), ..., 일kr(13),일cn(14) → 실제는 14열
+// 실제 CSV: 시간,월,,화,,수,,목,,금,,토,,일  → col 0=시간, 1~2=월, 3~4=화, ...
+
+// ── 원본 데이터 (CSV 파싱 결과) ──────────────────
+// 각 그룹: { time, subrows: [{kr:[7], cn:[7]}] }
+// 7요일 인덱스: 0=월,1=화,2=수,3=목,4=금,5=토,6=일
+const GROUPS = [
+  { time:"13:30", rows:[
+    { kr:["오만 1층","오만 1층","오만 1층","오만 1층","오만 1층","","2시 해적섬"],
+      cn:["傲慢 1樓","傲慢 1樓","傲慢 1樓","傲慢 1樓","傲慢 1樓","","2点 海盜島"] },
+    { kr:["오만 6층","오만 6층","오만 6층","오만 6층","오만 6층","",""],
+      cn:["傲慢 6樓","傲慢 6樓","傲慢 6樓","傲慢 6樓","傲慢 6樓","",""] }
+  ]},
+  { time:"17:00", rows:[
+    { kr:["","","","","","타이탄 골렘","라스타바드"],
+      cn:["","","","","","泰坦高倫","拉斯塔巴德"] }
+  ]},
+  { time:"19:00", rows:[
+    { kr:["","","","","","","4시 해적섬"],
+      cn:["","","","","","","4点 海盜島"] }
+  ]},
+  { time:"19:30", rows:[
+    { kr:["오만 2층","오만 2층","오만 2층","오만 2층","오만 2층","에이션트가디언","6시 해적섬"],
+      cn:["傲慢 2樓","傲慢 2樓","傲慢 2樓","傲慢 2樓","傲慢 2樓","古代守護者","6点 海盜島"] },
+    { kr:["오만 7층","오만 7층","오만 7층","오만 7층","오만 7층","",""],
+      cn:["傲慢 7樓","傲慢 7樓","傲慢 7樓","傲慢 7樓","傲慢 7樓","",""] }
+  ]},
+  { time:"20:00", rows:[
+    { kr:["","","","","","","8시 해적섬"],
+      cn:["","","","","","","8点 海盜島"] }
+  ]},
+  { time:"20:30", rows:[
+    { kr:["오만 3층","오만 3층","오만 3층","오만 3층","오만 3층","",""],
+      cn:["傲慢 3樓","傲慢 3樓","傲慢 3樓","傲慢 3樓","傲慢 3樓","",""] },
+    { kr:["오만 8층","오만 8층","오만 8층","오만 8층","오만 8층","",""],
+      cn:["傲慢 8樓","傲慢 8樓","傲慢 8樓","傲慢 8樓","傲慢 8樓","",""] }
+  ]},
+  { time:"21:00", rows:[
+    { kr:["지배의탑 1~5","지배의탑 1~5","지배의탑 1~5","지배의탑 1~5","지배의탑 1~5","21:15 에오딘성채","공성전"],
+      cn:["支配之塔 1~5","支配之塔 1~5","支配之塔 1~5","支配之塔 1~5","支配之塔 1~5","歐丁","攻城戰"] },
+    { kr:["","","","","","지배의탑",""],
+      cn:["","","","","","支配之塔",""] }
+  ]},
+  { time:"21:30", rows:[
+    { kr:["오만 4층","오만 4층","오만 4층","오만 4층","오만 4층","",""],
+      cn:["傲慢 4樓","傲慢 4樓","傲慢 4樓","傲慢 4樓","傲慢 4樓","",""] },
+    { kr:["오만 9층","오만 9층","오만 9층","오만 9층","오만 9층","",""],
+      cn:["傲慢 9樓","傲慢 9樓","傲慢 9樓","傲慢 9樓","傲慢 9樓","",""] }
+  ]},
+  { time:"22:00", rows:[
+    { kr:["","","","","","에스카로스",""],
+      cn:["","","","","","埃斯卡洛斯",""] }
+  ]},
+  { time:"22:30", rows:[
+    { kr:["","","아틀란티스","","","",""],
+      cn:["","","亞特蘭提斯","","","",""] }
+  ]},
+  { time:"23:00", rows:[
+    { kr:["마족의땅","","","마족의땅","","마족의땅",""],
+      cn:["魔族之地","","","魔族之地","","魔族之地",""] }
+  ]},
+  { time:"23:30", rows:[
+    { kr:["오만 5층","오만 5층","오만 5층","오만 5층","오만 5층","",""],
+      cn:["傲慢 5樓","傲慢 5樓","傲慢 5樓","傲慢 5樓","傲慢 5樓","",""] },
+    { kr:["오만 10층","오만 10층","오만 10층","오만 10층","오만 10층","",""],
+      cn:["傲慢 10樓","傲慢 10樓","傲慢 10樓","傲慢 10樓","傲慢 10樓","",""] },
+    { kr:["하피퀸","코카킹","오우거킹","드레이크킹","그미노","",""],
+      cn:["哈維女王","亞力安王","歐吉王","飛龍王","巨大牛人","",""] }
+  ]},
+  { time:"00:00", rows:[
+    { kr:["신념의탑 1층","신념의탑 1층","신념의탑 1층","신념의탑 1층","신념의탑 1층","",""],
+      cn:["信念之塔 1樓","信念之塔 1樓","信念之塔 1樓","信念之塔 1樓","信念之塔 1樓","",""] },
+    { kr:["신념의탑 2층","신념의탑 2층","신념의탑 2층","신념의탑 2층","신념의탑 2층","",""],
+      cn:["信念之塔 2樓","信念之塔 2樓","信念之塔 2樓","信念之塔 2樓","信念之塔 2樓","",""] },
+    { kr:["화염데스","화염데스","화염데스","화염데스","화염데스","그림리퍼",""],
+      cn:["烈焰的死亡騎士","烈焰的死亡騎士","烈焰的死亡騎士","烈焰的死亡騎士","烈焰的死亡騎士","邪惡的鐮刀死神",""] },
+    { kr:["지배의탑 6~10","지배의탑 6~10","지배의탑 6~10","지배의탑 6~10","지배의탑 6~10","지배의탑 6~10",""],
+      cn:["支配之塔 6~10","支配之塔 6~10","支配之塔 6~10","支配之塔 6~10","支配之塔 6~10","支配之塔 6~10",""] }
+  ]},
+  { time:"00:30", rows:[
+    { kr:["신념3층","신념3층","신념3층","신념3층","신념3층","",""],
+      cn:["信念之塔 3樓","信念之塔 3樓","信念之塔 3樓","信念之塔 3樓","信念之塔 3樓","",""] }
+  ]},
+  { time:"01:00", rows:[
+    { kr:["","","","","","","지배의탑 1~10"],
+      cn:["","","","","","","支配之塔 1~10"] }
+  ]},
+];
+
+// ── 시간 유틸 ─────────────────────────────────────
+function parseMin(t){ const [h,m]=t.split(':').map(Number); return h*60+m; }
+function pad(n){ return String(n).padStart(2,'0'); }
+function getKST(){ return new Date(new Date().toLocaleString('en-US',{timeZone:'Asia/Seoul'})); }
+
+// ── 테이블 빌드 ───────────────────────────────────
+function buildTable(){
+  const tbl = document.getElementById('main-table');
+  let html = '<thead><tr><th class="col-time">시간</th>';
+  for(let d=0;d<7;d++) html += `<th class="col-day" data-day="${d}">${DAY_NAMES[d]}</th>`;
+  html += '</tr></thead><tbody>';
+
+  for(let gi=0; gi<GROUPS.length; gi++){
+    const g = GROUPS[gi];
+    const rowCount = g.rows.length;
+    const totalTrs = rowCount * 2;
+    const parity = gi % 2 === 0 ? 'group-even' : 'group-odd';
+
+    g.rows.forEach((row, ri) => {
+      // KR행 - 빈 셀 연속이면 colspan 통합
+      html += `<tr class="row-kr ${parity}${ri===0?' group-start':''}" data-time="${g.time}" data-ri="${ri}">`;
+      if(ri === 0){
+        html += `<td class="col-time ${parity}" rowspan="${totalTrs}">${g.time}</td>`;
+      }
+      // 빈 셀 colspan 계산
+      let d = 0;
+      while(d < 7){
+        if(!row.kr[d]){
+          // 연속 빈 셀 카운트
+          let span = 1;
+          while(d + span < 7 && !row.kr[d + span]) span++;
+          if(span > 1){
+            html += `<td class="col-day empty-merged" data-day="${d}" colspan="${span}"></td>`;
+          } else {
+            html += `<td class="col-day" data-day="${d}"></td>`;
+          }
+          d += span;
+        } else {
+          html += `<td class="col-day" data-day="${d}"><div class="cell-kr">${row.kr[d]}</div></td>`;
+          d++;
+        }
+      }
+      html += '</tr>';
+
+      // CN행 - 빈 셀 colspan 통합
+      html += `<tr class="row-cn ${parity}" data-time="${g.time}" data-ri="${ri}">`;
+      d = 0;
+      while(d < 7){
+        if(!row.cn[d]){
+          let span = 1;
+          while(d + span < 7 && !row.cn[d + span]) span++;
+          if(span > 1){
+            html += `<td class="col-day empty-merged" data-day="${d}" colspan="${span}"></td>`;
+          } else {
+            html += `<td class="col-day" data-day="${d}"></td>`;
+          }
+          d += span;
+        } else {
+          html += `<td class="col-day" data-day="${d}"><div class="cell-cn">${row.cn[d]}</div></td>`;
+          d++;
+        }
+      }
+      html += '</tr>';
+    });
+  }
+
+  html += '</tbody>';
+  tbl.innerHTML = html;
+}
+
+// ── 하이라이트 로직 ───────────────────────────────
+function getActiveTime(nowMin){
+  // 정렬된 시간 목록 (자정 이후 보정)
+  const times = GROUPS.map(g => {
+    let m = parseMin(g.time);
+    if(m < 3*60) m += 1440; // 00~02시는 익일로
+    return { time: g.time, m };
+  }).sort((a,b) => a.m - b.m);
+
+  const cur = nowMin < 3*60 ? nowMin + 1440 : nowMin;
+
+  for(let i=0; i<times.length; i++){
+    const evM  = times[i].m;
+    const nextM = i+1 < times.length ? times[i+1].m : times[0].m + 1440;
+    const gap  = nextM - evM;
+    const hlStart = evM - (gap <= 60 ? 10 : 60);
+    if(cur >= hlStart && cur < nextM){
+      return times[i].time;
+    }
+  }
+  return null;
+}
+
+function highlight(todayDay, nowMin){
+  // 요일 헤더
+  document.querySelectorAll('thead th.col-day').forEach(th=>{
+    th.classList.toggle('day-now', +th.dataset.day === todayDay);
+  });
+  // 오늘 열
+  document.querySelectorAll('td.col-day').forEach(td=>{
+    td.classList.toggle('today', +td.dataset.day === todayDay);
+  });
+  // 활성 시간 행
+  const activeTime = getActiveTime(nowMin);
+  document.querySelectorAll('tbody tr').forEach(tr=>{
+    tr.classList.toggle('hl-group', tr.dataset.time === activeTime);
+  });
+}
+
+// ── 다음 이벤트 패널 ──────────────────────────────
+function updateNext(todayDay, nowMin){
+  const cur = nowMin < 3*60 ? nowMin+1440 : nowMin;
+  const evs = GROUPS
+    .filter(g => g.rows.some(r => r.kr[todayDay]))
+    .map(g => { let m=parseMin(g.time); if(m<3*60)m+=1440; return {...g,m}; })
+    .sort((a,b)=>a.m-b.m)
+    .filter(g => g.m > cur);
+
+  const show = evs.slice(0,2);
+  if(!show.length){ document.getElementById('next-content').innerHTML='오늘 남은 이벤트 없음'; return; }
+
+  document.getElementById('next-content').innerHTML = show.map(g=>{
+    const diff = g.m - cur;
+    const dStr = (Math.floor(diff/60)?Math.floor(diff/60)+'시간 ':'')+(diff%60)+'분 후';
+    const names = g.rows.map(r=>r.kr[todayDay]).filter(Boolean).join(', ');
+    return `<div><span class="ev-time">${g.time}</span><span class="ev-name">${names}</span><span class="ev-diff">(${dStr})</span></div>`;
+  }).join('');
+}
+
+// ── 드래그 ────────────────────────────────────────
+function initDrag(el){
+  let down=false,sx=0,ss=0;
+  el.addEventListener('mousedown',e=>{if(e.button)return;down=true;sx=e.pageX;ss=el.scrollLeft;el.classList.add('dragging');});
+  document.addEventListener('mousemove',e=>{if(!down)return;e.preventDefault();el.scrollLeft=ss-(e.pageX-sx);});
+  document.addEventListener('mouseup',()=>{down=false;el.classList.remove('dragging');});
+  el.addEventListener('touchstart',e=>{sx=e.touches[0].pageX;ss=el.scrollLeft;},{passive:true});
+  el.addEventListener('touchmove',e=>{el.scrollLeft=ss-(e.touches[0].pageX-sx);},{passive:true});
+}
+
+// ── 중국어 복사 ───────────────────────────────────
+let toastTimer=null;
+document.getElementById('tbl-wrap').addEventListener('click',e=>{
+  const el=e.target.closest('.cell-cn');
+  if(!el)return;
+  const text=el.textContent.trim();
+  if(!text)return;
+  navigator.clipboard.writeText(text).then(()=>{
+    const t=document.getElementById('copy-toast');
+    t.textContent=`"${text.split('\n')[0]}" 복사됨`;
+    t.style.opacity='1';
+    clearTimeout(toastTimer);
+    toastTimer=setTimeout(()=>{t.style.opacity='0';},1500);
+  });
+});
+
+// ── 메인 루프 ─────────────────────────────────────
+let lastMin=-1;
+function tick(){
+  const kst=getKST();
+  const h=kst.getHours(),m=kst.getMinutes(),s=kst.getSeconds();
+  document.getElementById('clock').textContent=`${pad(h)}:${pad(m)}:${pad(s)}`;
+  const nowMin=h*60+m;
+  const jsDay=kst.getDay();
+  const todayDay=jsDay===0?6:jsDay-1;
+  if(nowMin!==lastMin){ lastMin=nowMin; highlight(todayDay,nowMin); updateNext(todayDay,nowMin); }
+}
+
+buildTable();
+initDrag(document.getElementById('tbl-wrap'));
+tick();
+setInterval(tick,1000);
+</script>
+</body>
+</html>
